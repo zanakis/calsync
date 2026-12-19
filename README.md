@@ -152,3 +152,11 @@ With step 7 set up, `clean` asks you to sign in to that account; boot out the `o
 Uninstall the Android app too, otherwise a tap on Sync puts the blocks back.
 
 `tokens.json` holds your sign-ins. Keep it private, and delete it to sign out.
+
+## Licence
+
+Copyright (C) 2026 Olivier Bonde Petersen.
+
+This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. See `LICENSE`.
+
+The Gradle wrapper scripts under `android/` (`gradlew`, `gradlew.bat`) come from Gradle and keep their Apache-2.0 licence.
