@@ -120,7 +120,7 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/io.github.zanakis.calsyn
 python3 calsync.py sync --owa
 ```
 
-Recreate `.venv` after a Homebrew upgrade to a new Python version. The browser is Microsoft Edge, which must be installed; a passkey on your phone works for sign-in.
+Recreate `.venv` after a Homebrew upgrade to a new Python version. The browser is Microsoft Edge, which must be installed; a passkey on your phone works for sign-in, with Bluetooth on for both. Click **Allow** if macOS asks whether Edge may use Bluetooth.
 
 - `sync --owa` opens an Edge window on Outlook's sign-in page and waits up to 5 minutes for you to sign in. It then reads every other calendar, writes the blocks, signs out and closes Edge. The window is private: nothing of the session is saved, and there is no debugging port. A run is stopped after 10 minutes whatever happens. `-v` lists the changes before writing them.
 - The `owa` job runs `sync --owa --ask` on weekdays at 08:45 and 13:00 (or at wake, if the Mac was asleep). It works out from the other calendars and the feed what has changed since the last write, and stays quiet if that write is under 3 days old and nothing in the next 14 days changed. Otherwise it shows a notification with the number of changes; click it to sign in and sync, or choose **Skip today**. It never takes focus on its own. Allow notifications for terminal-notifier when macOS asks.

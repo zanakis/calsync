@@ -1,7 +1,9 @@
 """Outlook on the web transport for calsync: a calendar reached through a browser the user signs in to for one run."""
+import ctypes
 import fcntl
 import json
 import os
+import shlex
 import shutil
 import signal
 import subprocess
@@ -17,7 +19,11 @@ SIGN_OUT_URLS = (ORIGIN + "/owa/logoff.owa", "https://login.microsoftonline.com/
 HOME = Path(os.environ.get("CALSYNC_OWA_HOME", Path.home() / "Library/Application Support/calsync"))
 LOCK = HOME / "owa.lock"
 TMP = HOME / "owa-tmp"
+# Edge keeps the cache of a profile under Application Support here, not in the profile itself.
+CACHE = Path.home() / "Library/Caches/calsync/owa-tmp"
 MARKER = "--calsync-owa"
+EDGE = "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"
+POSIX_SPAWN_SETEXEC = 0x40
 SESSION_HEADERS = ("authorization", "x-anchormailbox", "x-owa-sessionid", "x-client-version")
 LOGIN_HOSTS = ("login.microsoftonline.com", "login.microsoft.com", "login.live.com")
 SIGN_IN_TIMEOUT = 300
@@ -62,8 +68,37 @@ def kill_leftovers():
             os.kill(pid, signal.SIGKILL)
         except ProcessLookupError:
             pass
-    shutil.rmtree(TMP, ignore_errors=True)
+    for folder in (TMP, CACHE):
+        shutil.rmtree(folder, ignore_errors=True)
     return pids
+
+
+def exec_edge(args):
+    """Replace this process with Edge as its own responsible app.
+
+    macOS otherwise holds Python responsible for Edge, and since Python declares no Bluetooth use, Edge turns Bluetooth
+    off and never offers a passkey on a phone.
+    """
+    lib = ctypes.CDLL(None)
+    attr = ctypes.c_void_p()
+    lib.posix_spawnattr_init(ctypes.byref(attr))
+    lib.posix_spawnattr_setflags(ctypes.byref(attr), ctypes.c_short(POSIX_SPAWN_SETEXEC))
+    # Private API: without it Edge still starts, only without phone passkeys.
+    disclaim = getattr(lib, "responsibility_spawnattrs_setdisclaim", None)
+    if disclaim:
+        disclaim(ctypes.byref(attr), 1)
+    argv = [os.fsencode(a) for a in (EDGE, *args)]
+    env = [k + b"=" + v for k, v in os.environb.items()]
+    rc = lib.posix_spawn(None, os.fsencode(EDGE), None, ctypes.byref(attr),
+                         (ctypes.c_char_p * (len(argv) + 1))(*argv), (ctypes.c_char_p * (len(env) + 1))(*env))
+    sys.exit(f"couldn't start Edge: {os.strerror(rc)}")
+
+
+def write_launcher():
+    launcher = TMP / "edge"
+    launcher.write_text(f'#!/bin/sh\nexec {shlex.quote(sys.executable)} {shlex.quote(os.path.abspath(__file__))} "$@"\n')
+    launcher.chmod(0o700)
+    return launcher
 
 
 def take_lock(error):
@@ -103,6 +138,8 @@ class Session:
             self.watchdog.start()
             signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
             kill_leftovers()
+            if not os.path.exists(EDGE):
+                raise error("Microsoft Edge isn't installed")
             TMP.mkdir(mode=0o700)
             # Playwright's driver puts its temp profile and artifacts under TMPDIR, so they land in a folder calsync owns and wipes.
             from playwright.sync_api import Error, sync_playwright
@@ -117,7 +154,7 @@ class Session:
                 else:
                     os.environ["TMPDIR"] = saved
             self.browser = self.pw.chromium.launch(
-                channel="msedge", headless=False, args=BROWSER_ARGS,
+                executable_path=write_launcher(), headless=False, args=BROWSER_ARGS,
                 ignore_default_args=["--enable-automation"])
             self.ctx = self.browser.new_context(no_viewport=True)
             self.page = self.ctx.new_page()
@@ -193,13 +230,15 @@ class Session:
 
     def close(self):
         try:
-            for step in (self.sign_out if self.signed_in else None, getattr(self.ctx, "close", None),
-                         getattr(self.browser, "close", None), getattr(self.pw, "stop", None)):
-                if step:
-                    try:
-                        step()
-                    except Exception:
-                        pass
+            if self.signed_in:
+                self.sign_out()
+            # Killed, not closed: Edge often crashes while shutting down, and macOS then shows a crash report.
+            kill_leftovers()
+            if self.pw:
+                try:
+                    self.pw.stop()
+                except Exception:
+                    pass
             self.ctx = self.browser = self.pw = None
         finally:
             kill_leftovers()
@@ -320,3 +359,7 @@ def graph_shape(ev):
         "singleValueExtendedProperties": [{"id": p["PropertyId"], "value": p.get("Value")}
                                           for p in ev.get("SingleValueExtendedProperties") or []],
     }
+
+
+if __name__ == "__main__":
+    exec_edge(sys.argv[1:])
